@@ -154,15 +154,7 @@ defmodule PlanningPokerWeb.PlanningComponents do
       <%= for {{kind, value}, index} <- @parts do %>
         <span :if={index > 0} aria-hidden="true">·</span>
         <span :if={kind == :created}>{value}</span>
-        <span
-          :if={kind == :priority}
-          class={["inline-flex items-center gap-1 font-medium", priority_text_class(value)]}
-          title="Priority"
-        >
-          <.icon name="hero-flag-micro" class="size-3.5" />
-          <span class="sr-only">Priority:</span>
-          {value}
-        </span>
+        <.issue_priority :if={kind == :priority} priority={value} />
         <span :if={kind == :milestone} class="inline-flex items-center gap-1" title="Milestone">
           <.icon name="hero-clock-micro" class="size-3.5" />
           <span class="sr-only">Milestone:</span>
@@ -179,6 +171,31 @@ defmodule PlanningPokerWeb.PlanningComponents do
         <span :if={kind == :comments && !@comments_anchor}>{value}</span>
       <% end %>
     </p>
+    """
+  end
+
+  @doc """
+  Renders a priority as flagged text, coloured by its level, and nothing at all
+  when it is `nil`.
+
+  The provider supplies the human-readable option label (e.g. "High - Must Have").
+  """
+  attr :priority, :string, required: true
+
+  def issue_priority(assigns) do
+    ~H"""
+    <%!-- Aligned on the text baseline with the icon centred beside it: an
+         inline-flex box otherwise takes its baseline from the icon, which has
+         none, and sits too high in a line of plain text. --%>
+    <span
+      :if={@priority}
+      class={["inline-flex items-baseline gap-1 font-medium", priority_text_class(@priority)]}
+      title="Priority"
+    >
+      <.icon name="hero-flag-micro" class="size-3.5 self-center" />
+      <span class="sr-only">Priority:</span>
+      {@priority}
+    </span>
     """
   end
 

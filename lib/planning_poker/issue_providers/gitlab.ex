@@ -2,7 +2,7 @@ defmodule PlanningPoker.IssueProviders.Gitlab do
   @moduledoc """
   GitLab issue provider adapter.
 
-  Integrates with GitLab's REST and GraphQL APIs to fetch and manage issues.
+  Reads issues through GitLab's GraphQL API and updates them through REST.
 
   ## Configuration
 
@@ -87,6 +87,64 @@ defmodule PlanningPoker.IssueProviders.Gitlab do
     }
   """
 
+  # The list asks for the same issues twice in one request: once as issues, for
+  # the fields and the comment count (work items only count threads, not
+  # notes), and once as work items, which are the only way to reach the
+  # priority custom field. Both use the same filters and order, and are joined
+  # on the numeric id they share.
+  @list_issues_query """
+    query ListIssues($group: ID!, $labels: [String!]!) {
+      group(fullPath: $group) {
+        issues(
+          labelName: $labels
+          state: opened
+          weight: "none"
+          sort: RELATIVE_POSITION_ASC
+          includeSubgroups: true
+          first: 100
+        ) {
+          nodes {
+            id
+            title
+            referencePath: reference(full: true)
+            webUrl
+            author {
+              name
+            }
+            createdAt
+            userNotesCount
+          }
+        }
+        workItems(
+          labelName: $labels
+          state: opened
+          weight: "none"
+          sort: RELATIVE_POSITION_ASC
+          includeDescendants: true
+          first: 100
+        ) {
+          nodes {
+            id
+            widgets {
+              ... on WorkItemWidgetCustomFields {
+                customFieldValues {
+                  customField {
+                    name
+                  }
+                  ... on WorkItemSelectFieldValue {
+                    selectedOptions {
+                      value
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  """
+
   @impl PlanningPoker.IssueProvider
   def client(opts \\ []) do
     token = Keyword.fetch!(opts, :token)
@@ -113,8 +171,10 @@ defmodule PlanningPoker.IssueProviders.Gitlab do
 
   ## Returns
 
-  - `{:ok, issues}` where issues is a list of maps with id, title, referencePath, webUrl
-  - `{:error, reason}` on failure
+  - `{:ok, issues}` where issues is a list of maps with id, title, referencePath,
+    webUrl, author, createdAt, commentCount and priority
+  - `{:error, reason}` on failure, including `:invalid_response` when GitLab
+    reports errors instead of data, e.g. for an unknown group
   """
   @impl PlanningPoker.IssueProvider
   def fetch_issues(client, opts \\ []) do
@@ -125,31 +185,30 @@ defmodule PlanningPoker.IssueProviders.Gitlab do
       raise "GITLAB_GROUP environment variable must be set"
     end
 
-    encoded_group = URI.encode_www_form(group)
-
-    query =
-      URI.encode_query(%{
-        "labels" => label,
-        "state" => "opened",
-        "weight" => "None",
-        "order_by" => "relative_position",
-        "sort" => "asc",
-        "per_page" => "100"
-      })
-
-    case Tesla.get(client, "/api/v4/groups/#{encoded_group}/issues?#{query}") do
+    case Tesla.post(client, "/api/graphql", %{
+           operationName: "ListIssues",
+           variables: %{group: group, labels: [label]},
+           query: @list_issues_query
+         }) do
       {:ok, %{status: 401}} ->
         Logger.error("Unauthorized fetching issues (token expired?)")
         {:error, :unauthorized}
 
-      {:ok, env} ->
+      {:ok, %{body: %{"data" => %{"group" => %{} = group_data}}}} ->
+        priorities = list_priorities(group_data)
+
         issues =
-          env.body
+          group_data
+          |> get_in(["issues", "nodes"])
           |> List.wrap()
-          |> Enum.map(&normalize_rest_list_issue/1)
+          |> Enum.map(&normalize_list_issue(&1, priorities))
 
         Logger.debug("Fetched #{length(issues)} issues group=#{group} label=#{label}")
         {:ok, issues}
+
+      {:ok, env} ->
+        Logger.error("Failed to fetch issues group=#{group}: #{inspect(env.body)}")
+        {:error, :invalid_response}
 
       {:error, reason} = error ->
         Logger.error("Failed to fetch issues: #{inspect(reason)}")
@@ -313,6 +372,11 @@ defmodule PlanningPoker.IssueProviders.Gitlab do
   defp extract_priority(body) do
     body
     |> get_in(["data", "workItem", "widgets"])
+    |> priority_from_widgets()
+  end
+
+  defp priority_from_widgets(widgets) do
+    widgets
     |> List.wrap()
     |> Enum.flat_map(&(&1 |> Map.get("customFieldValues") |> List.wrap()))
     |> Enum.find(&(get_in(&1, ["customField", "name"]) == "Priority"))
@@ -345,19 +409,33 @@ defmodule PlanningPoker.IssueProviders.Gitlab do
     |> maybe_add_epic(issue)
   end
 
-  defp normalize_rest_list_issue(issue) do
+  # Maps the numeric id of each listed work item to its priority, which is how
+  # the issues in the same response find theirs.
+  defp list_priorities(group_data) do
+    group_data
+    |> get_in(["workItems", "nodes"])
+    |> List.wrap()
+    |> Map.new(&{numeric_id(&1["id"]), priority_from_widgets(&1["widgets"])})
+  end
+
+  defp normalize_list_issue(issue, priorities) do
     %{
-      "id" => "gid://gitlab/Issue/#{issue["id"]}",
+      "id" => issue["id"],
       "title" => issue["title"],
-      "referencePath" => get_in(issue, ["references", "full"]),
-      "webUrl" => issue["web_url"],
+      "referencePath" => issue["referencePath"],
+      "webUrl" => issue["webUrl"],
       "author" => %{"name" => get_in(issue, ["author", "name"])},
-      "createdAt" => issue["created_at"],
-      # REST already excludes system notes from this count, so it matches what
-      # the detail view lists without costing a second request.
-      "commentCount" => issue["user_notes_count"]
+      "createdAt" => issue["createdAt"],
+      # Excludes system notes, so it matches what the detail view lists.
+      "commentCount" => issue["userNotesCount"],
+      "priority" => Map.get(priorities, numeric_id(issue["id"]))
     }
   end
+
+  defp numeric_id(global_id) when is_binary(global_id),
+    do: global_id |> String.split("/") |> List.last()
+
+  defp numeric_id(_), do: nil
 
   defp maybe_add_epic(result, issue) do
     case issue["epic"] do
