@@ -3,68 +3,140 @@ defmodule PlanningPoker.IssueProviders.GitlabTest do
 
   alias PlanningPoker.IssueProviders.Gitlab
 
-  defp rest_list_issue(overrides \\ %{}) do
+  defp list_issue(overrides \\ %{}) do
     Map.merge(
       %{
-        "id" => 42,
-        "iid" => 7,
+        "id" => "gid://gitlab/Issue/42",
         "title" => "Add user profile page",
-        "web_url" => "https://gitlab.com/acme/app/-/issues/7",
-        "references" => %{"full" => "acme/app#7"},
-        "author" => %{"name" => "Alice Anderson", "username" => "alice"},
-        "created_at" => "2024-01-15T10:00:00.000Z"
+        "webUrl" => "https://gitlab.com/acme/app/-/issues/7",
+        "referencePath" => "acme/app#7",
+        "author" => %{"name" => "Alice Anderson"},
+        "createdAt" => "2024-01-15T10:00:00Z",
+        "userNotesCount" => 0
       },
       overrides
     )
   end
 
-  defp mock_list(body) do
-    Tesla.Mock.mock(fn %{method: :get, url: url} ->
-      assert url =~ "/api/v4/groups/acme/issues"
+  defp priority_work_item(id, priority) do
+    %{
+      "id" => "gid://gitlab/WorkItem/#{id}",
+      "widgets" => [
+        %{},
+        %{
+          "customFieldValues" => [
+            %{
+              "customField" => %{"name" => "Priority"},
+              "selectedOptions" => [%{"value" => priority}]
+            }
+          ]
+        }
+      ]
+    }
+  end
+
+  defp list_body(issues, work_items \\ []) do
+    %{
+      "data" => %{
+        "group" => %{
+          "issues" => %{"nodes" => issues},
+          "workItems" => %{"nodes" => work_items}
+        }
+      }
+    }
+  end
+
+  defp fetch_list(body) do
+    test_pid = self()
+
+    Tesla.Mock.mock(fn %{method: :post, url: url, body: request_body} ->
+      assert url =~ "/api/graphql"
+      send(test_pid, {:request, Jason.decode!(request_body)})
       %Tesla.Env{status: 200, body: body}
     end)
+
+    Gitlab.fetch_issues(Gitlab.client(token: "t"), group: "acme", label: "Backlog::Planning")
   end
 
   describe "fetch_issues/2" do
-    test "carries the author and creation date into the list" do
-      mock_list([rest_list_issue()])
+    test "asks for the group's open, unweighted issues with the label, in board order" do
+      fetch_list(list_body([]))
 
-      assert {:ok, [issue]} = Gitlab.fetch_issues(Gitlab.client(token: "t"), group: "acme")
-
-      assert issue["author"] == %{"name" => "Alice Anderson"}
-      assert issue["createdAt"] == "2024-01-15T10:00:00.000Z"
+      assert_received {:request, %{"variables" => variables, "query" => query}}
+      assert variables == %{"group" => "acme", "labels" => ["Backlog::Planning"]}
+      assert query =~ ~s(weight: "none")
+      assert query =~ "state: opened"
+      assert query =~ "sort: RELATIVE_POSITION_ASC"
+      assert query =~ "includeSubgroups: true"
+      assert query =~ "includeDescendants: true"
     end
 
-    test "carries the comment count into the list" do
-      mock_list([rest_list_issue(%{"user_notes_count" => 3})])
-
-      assert {:ok, [issue]} = Gitlab.fetch_issues(Gitlab.client(token: "t"), group: "acme")
-
-      assert issue["commentCount"] == 3
-    end
-
-    test "still normalizes the fields the lobby already relied on" do
-      mock_list([rest_list_issue()])
-
-      assert {:ok, [issue]} = Gitlab.fetch_issues(Gitlab.client(token: "t"), group: "acme")
+    test "normalizes the fields the lobby relies on" do
+      assert {:ok, [issue]} = fetch_list(list_body([list_issue(%{"userNotesCount" => 3})]))
 
       assert issue["id"] == "gid://gitlab/Issue/42"
       assert issue["title"] == "Add user profile page"
       assert issue["referencePath"] == "acme/app#7"
       assert issue["webUrl"] == "https://gitlab.com/acme/app/-/issues/7"
+      assert issue["author"] == %{"name" => "Alice Anderson"}
+      assert issue["createdAt"] == "2024-01-15T10:00:00Z"
+      assert issue["commentCount"] == 3
+    end
+
+    test "joins each issue with the priority of the work item sharing its id" do
+      body =
+        list_body(
+          [list_issue(), list_issue(%{"id" => "gid://gitlab/Issue/43"})],
+          [priority_work_item(43, "Urgent - ASAP"), priority_work_item(42, "Low - Nice to Have")]
+        )
+
+      assert {:ok, [first, second]} = fetch_list(body)
+      assert first["priority"] == "Low - Nice to Have"
+      assert second["priority"] == "Urgent - ASAP"
+    end
+
+    test "keeps the order of the issues" do
+      body =
+        list_body([
+          list_issue(%{"id" => "gid://gitlab/Issue/2", "title" => "B"}),
+          list_issue(%{"id" => "gid://gitlab/Issue/1", "title" => "A"})
+        ])
+
+      assert {:ok, issues} = fetch_list(body)
+      assert Enum.map(issues, & &1["title"]) == ["B", "A"]
+    end
+
+    test "leaves the priority empty when the work item has none or is missing" do
+      body =
+        list_body(
+          [list_issue(), list_issue(%{"id" => "gid://gitlab/Issue/43"})],
+          [%{"id" => "gid://gitlab/WorkItem/42", "widgets" => [%{}]}]
+        )
+
+      assert {:ok, [first, second]} = fetch_list(body)
+      assert first["priority"] == nil
+      assert second["priority"] == nil
     end
 
     test "tolerates an issue without an author" do
-      mock_list([rest_list_issue(%{"author" => nil})])
-
-      assert {:ok, [issue]} = Gitlab.fetch_issues(Gitlab.client(token: "t"), group: "acme")
+      assert {:ok, [issue]} = fetch_list(list_body([list_issue(%{"author" => nil})]))
 
       assert issue["author"] == %{"name" => nil}
       assert PlanningPokerWeb.PlanningComponents.byline_text(issue) == "Created on 15 Jan 2024"
     end
 
+    test "returns an error when GitLab answers with errors instead of data" do
+      body = %{"errors" => [%{"message" => "Field 'workItems' doesn't exist"}]}
+
+      assert {:error, :invalid_response} = fetch_list(body)
+    end
+
+    test "returns an error for an unknown group" do
+      assert {:error, :invalid_response} = fetch_list(%{"data" => %{"group" => nil}})
+    end
+
     test "returns an unauthorized error when the token is rejected" do
-      Tesla.Mock.mock(fn %{method: :get} -> %Tesla.Env{status: 401, body: %{}} end)
+      Tesla.Mock.mock(fn %{method: :post} -> %Tesla.Env{status: 401, body: %{}} end)
 
       assert {:error, :unauthorized} =
                Gitlab.fetch_issues(Gitlab.client(token: "t"), group: "acme")
