@@ -20,7 +20,7 @@ defmodule PlanningPokerWeb.PlanningSessionLive.VotingComponent do
             </a>
           </h1>
           <.issue_byline issue={@issue} comments_anchor="issue-comments" />
-          <.issue_tags issue={@issue} />
+          <.issue_labels issue={@issue} />
         </header>
         
     <!-- Collaborative Issue Editor -->

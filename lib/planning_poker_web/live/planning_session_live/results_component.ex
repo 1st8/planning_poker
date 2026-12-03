@@ -18,7 +18,7 @@ defmodule PlanningPokerWeb.PlanningSessionLive.ResultsComponent do
             </a>
           </h2>
           <.issue_byline issue={@issue} />
-          <.issue_tags issue={@issue} />
+          <.issue_labels issue={@issue} />
         </header>
         <div class="flex flex-wrap gap-8 items-center">
           <%= for vote <- @votes do %>

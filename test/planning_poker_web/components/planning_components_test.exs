@@ -74,134 +74,112 @@ defmodule PlanningPokerWeb.PlanningComponentsTest do
       refute html =~ "Created"
     end
 
-    test "leaves the priority to the line below" do
+    test "puts priority and milestone between the author and the comment count" do
       html =
         render_component(&PlanningComponents.issue_byline/1,
           issue: %{
             "createdAt" => "2024-01-15T10:00:00Z",
             "author" => %{"name" => "Alice Anderson"},
-            "priority" => "Urgent"
+            "priority" => "Urgent",
+            "milestone" => %{"title" => "v1.2"},
+            "labels" => [%{"title" => "bug"}],
+            "comments" => [%{}, %{}]
           }
         )
-
-      assert html =~ "Created on 15 Jan 2024 by Alice Anderson"
-      refute html =~ "Urgent"
-    end
-  end
-
-  describe "issue_priority_badge/1" do
-    defp badge(issue) do
-      render_component(&PlanningComponents.issue_priority_badge/1, issue: issue)
-    end
-
-    test "renders the priority label" do
-      html = badge(%{"priority" => "Low - Nice to Have"})
-
-      assert html =~ "Low - Nice to Have"
-      assert html =~ "badge"
-    end
-
-    test "colours the badge by the leading word of the label" do
-      assert badge(%{"priority" => "Urgent - ASAP"}) =~ "badge-error"
-      assert badge(%{"priority" => "High - Next Sprint"}) =~ "badge-warning"
-      assert badge(%{"priority" => "Medium - Next Version"}) =~ "badge-info"
-      assert badge(%{"priority" => "Low - Nice to Have"}) =~ "badge-ghost"
-    end
-
-    test "colours the bare level labels the same way" do
-      assert badge(%{"priority" => "Urgent"}) =~ "badge-error"
-      assert badge(%{"priority" => "High"}) =~ "badge-warning"
-      assert badge(%{"priority" => "Medium"}) =~ "badge-info"
-      assert badge(%{"priority" => "Low"}) =~ "badge-ghost"
-    end
-
-    test "falls back to a neutral badge for an unrecognised label" do
-      html = badge(%{"priority" => "P1"})
-
-      assert html =~ "P1"
-      assert html =~ "badge-neutral"
-    end
-
-    test "renders nothing when the issue has no priority" do
-      assert badge(%{}) == ""
-      assert badge(%{"priority" => nil}) == ""
-    end
-  end
-
-  describe "issue_tags/1" do
-    defp tags(issue), do: render_component(&PlanningComponents.issue_tags/1, issue: issue)
-
-    test "puts priority, milestone and labels on one line, in that order" do
-      html =
-        tags(%{
-          "priority" => "Urgent",
-          "milestone" => %{"title" => "v1.2"},
-          "labels" => [%{"title" => "bug"}]
-        })
-
-      assert html =~ "badge-error"
-      assert html |> String.split("<p") |> length() == 2
 
       text =
         html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ") |> String.trim()
 
-      assert text == "Priority: Urgent Milestone: v1.2 bug"
+      assert text ==
+               "Created on 15 Jan 2024 by Alice Anderson · Priority: Urgent · Milestone: v1.2 · 2 comments"
+
+      assert html =~ ~s(title="Priority")
+      assert html =~ ~s(title="Milestone")
+      refute html =~ "badge"
     end
 
-    test "names each element's kind on hover" do
+    test "starts with the priority when author and timestamp are missing" do
       html =
-        tags(%{
+        render_component(&PlanningComponents.issue_byline/1, issue: %{"priority" => "High"})
+
+      text =
+        html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ") |> String.trim()
+
+      assert text == "Priority: High"
+    end
+  end
+
+  describe "issue_byline/1 priority" do
+    defp priority(value) do
+      render_component(&PlanningComponents.issue_byline/1, issue: %{"priority" => value})
+    end
+
+    test "colours the priority by the leading word of the label" do
+      assert priority("Urgent - ASAP") =~ "text-error"
+      assert priority("High - Next Sprint") =~ "text-warning"
+      assert priority("Medium - Next Version") =~ "text-info"
+      assert priority("Low - Nice to Have") =~ "text-base-content/50"
+    end
+
+    test "colours the bare level labels the same way" do
+      assert priority("Urgent") =~ "text-error"
+      assert priority("High") =~ "text-warning"
+      assert priority("Medium") =~ "text-info"
+      assert priority("Low") =~ "text-base-content/50"
+    end
+
+    test "leaves an unrecognised label in the line's colour" do
+      html = priority("P1")
+
+      assert html =~ "P1"
+      refute html =~ ~r/text-(error|warning|info)/
+    end
+  end
+
+  describe "issue_labels/1" do
+    defp labels(issue), do: render_component(&PlanningComponents.issue_labels/1, issue: issue)
+
+    test "renders only the labels, as badges" do
+      html =
+        labels(%{
           "priority" => "Urgent",
           "milestone" => %{"title" => "v1.2"},
           "labels" => [%{"title" => "bug"}, %{"title" => "Tech"}]
         })
 
-      assert html =~ ~s(title="Priority")
-      assert html =~ ~s(title="Milestone")
+      text =
+        html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ") |> String.trim()
+
+      assert text == "bug Tech"
       assert html |> String.split(~s(title="Label")) |> length() == 3
-    end
-
-    test "renders the priority on its own" do
-      html = tags(%{"priority" => "High"})
-
-      assert html =~ "High"
-      assert html =~ "badge-warning"
-    end
-
-    test "renders the milestone" do
-      html = tags(%{"milestone" => %{"title" => "v1.2"}})
-
-      assert html =~ "Milestone:"
-      assert html =~ "v1.2"
+      assert html =~ "badge"
     end
 
     test "renders each label in its own colours" do
       html =
-        tags(%{
+        labels(%{
           "labels" => [
             %{"title" => "bug", "color" => "#D9534F", "textColor" => "#FFFFFF"},
             %{"title" => "frontend", "color" => "#F0AD4E", "textColor" => "#333333"}
           ]
         })
 
-      assert html =~ "bug"
       assert html =~ "background-color: #D9534F; color: #FFFFFF;"
-      assert html =~ "frontend"
       assert html =~ "background-color: #F0AD4E; color: #333333;"
-      refute html =~ "Milestone:"
     end
 
     test "drops a colour that is not a hex code" do
       html =
-        tags(%{"labels" => [%{"title" => "bug", "color" => "red; position: fixed"}]})
+        labels(%{"labels" => [%{"title" => "bug", "color" => "red; position: fixed"}]})
 
       assert html =~ "bug"
       refute html =~ "position"
     end
 
-    test "renders nothing when the issue has neither" do
-      assert tags(%{}) == ""
-      assert tags(%{"priority" => nil, "milestone" => nil, "labels" => []}) == ""
+    test "renders nothing when the issue has no labels" do
+      assert labels(%{}) == ""
+      assert labels(%{"priority" => "High", "milestone" => %{"title" => "v1.2"}}) == ""
+      assert labels(%{"labels" => []}) == ""
     end
   end
 

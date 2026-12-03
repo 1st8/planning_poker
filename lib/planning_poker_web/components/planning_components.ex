@@ -4,6 +4,8 @@ defmodule PlanningPokerWeb.PlanningComponents do
   """
   use Phoenix.Component
 
+  import PlanningPokerWeb.CoreComponents, only: [icon: 1]
+
   alias Phoenix.LiveView.JS
 
   @doc """
@@ -117,70 +119,72 @@ defmodule PlanningPokerWeb.PlanningComponents do
   end
 
   @doc """
-  Renders a one-line byline for an issue, e.g. "Created on 15 Jan 2024 by Alice Anderson".
+  Renders the meta line for an issue, e.g.
+  "Created on 15 Jan 2024 by Alice Anderson · High · v1.2 · 2 comments".
 
-  Falls back to just the author or just the timestamp when only one of them is
-  known, and renders nothing at all when the issue carries neither.
+  Each part is left out when the issue does not carry it, and the line renders
+  nothing at all when the issue carries none of them. Priority and milestone
+  sit here as plain text rather than badges, so the labels below stay the only
+  pills on the page.
   """
   attr :issue, :map, required: true
 
   attr :class, :string,
-    default: "mt-2 flex flex-wrap items-center gap-2 text-sm text-base-content/70"
+    default: "mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-base-content/70"
 
   attr :comments_anchor, :string,
     default: nil,
     doc: "id of the comments block on the page; the count links there when given"
 
   def issue_byline(assigns) do
-    assigns =
-      assigns
-      |> assign(:text, byline_text(assigns.issue))
-      |> assign(:comment_label, comment_count_label(assigns.issue))
+    parts =
+      [
+        created: byline_text(assigns.issue),
+        priority: assigns.issue["priority"],
+        milestone: get_in(assigns.issue, ["milestone", "title"]),
+        comments: comment_count_label(assigns.issue)
+      ]
+      |> Enum.filter(fn {_, value} -> value end)
+      |> Enum.with_index()
+
+    assigns = assign(assigns, :parts, parts)
 
     ~H"""
-    <p :if={@text || @comment_label} class={@class}>
-      <span :if={@text}>{@text}</span>
-      <span :if={@text && @comment_label} aria-hidden="true">·</span>
-      <a
-        :if={@comment_label && @comments_anchor}
-        href={"##{@comments_anchor}"}
-        phx-click={JS.set_attribute({"open", "true"}, to: "##{@comments_anchor}")}
-        class="underline decoration-dotted underline-offset-2 hover:decoration-solid"
-      >
-        {@comment_label}
-      </a>
-      <span :if={@comment_label && !@comments_anchor}>{@comment_label}</span>
+    <p :if={@parts != []} class={@class}>
+      <%= for {{kind, value}, index} <- @parts do %>
+        <span :if={index > 0} aria-hidden="true">·</span>
+        <span :if={kind == :created}>{value}</span>
+        <span
+          :if={kind == :priority}
+          class={["inline-flex items-center gap-1 font-medium", priority_text_class(value)]}
+          title="Priority"
+        >
+          <.icon name="hero-flag-micro" class="size-3.5" />
+          <span class="sr-only">Priority:</span>
+          {value}
+        </span>
+        <span :if={kind == :milestone} class="inline-flex items-center gap-1" title="Milestone">
+          <.icon name="hero-clock-micro" class="size-3.5" />
+          <span class="sr-only">Milestone:</span>
+          {value}
+        </span>
+        <a
+          :if={kind == :comments && @comments_anchor}
+          href={"##{@comments_anchor}"}
+          phx-click={JS.set_attribute({"open", "true"}, to: "##{@comments_anchor}")}
+          class="underline decoration-dotted underline-offset-2 hover:decoration-solid"
+        >
+          {value}
+        </a>
+        <span :if={kind == :comments && !@comments_anchor}>{value}</span>
+      <% end %>
     </p>
     """
   end
 
   @doc """
-  Renders the issue priority as an inline badge, and nothing at all when the
-  issue has none.
-
-  The provider supplies the human-readable option label (e.g. "High - Must Have").
-  """
-  attr :issue, :map, required: true
-  attr :class, :string, default: nil
-
-  def issue_priority_badge(assigns) do
-    assigns = assign(assigns, :priority, assigns.issue["priority"])
-
-    ~H"""
-    <span
-      :if={@priority}
-      class={["badge badge-sm", priority_badge_class(@priority), @class]}
-      title="Priority"
-    >
-      <span class="sr-only">Priority:</span>
-      {@priority}
-    </span>
-    """
-  end
-
-  @doc """
-  Renders the issue's priority, milestone and labels on one line, and nothing
-  at all when the issue has none of them.
+  Renders the issue's labels as pills on their own line, and nothing at all
+  when the issue has none.
 
   Labels keep the colours the provider assigned them, so they are recognisable
   from the issue tracker.
@@ -188,20 +192,11 @@ defmodule PlanningPokerWeb.PlanningComponents do
   attr :issue, :map, required: true
   attr :class, :string, default: "mt-2 flex flex-wrap items-center gap-2 text-sm"
 
-  def issue_tags(assigns) do
-    assigns =
-      assigns
-      |> assign(:priority, assigns.issue["priority"])
-      |> assign(:milestone, get_in(assigns.issue, ["milestone", "title"]))
-      |> assign(:labels, List.wrap(assigns.issue["labels"]))
+  def issue_labels(assigns) do
+    assigns = assign(assigns, :labels, List.wrap(assigns.issue["labels"]))
 
     ~H"""
-    <p :if={@priority || @milestone || @labels != []} class={@class}>
-      <.issue_priority_badge issue={@issue} />
-      <span :if={@milestone} class="badge badge-sm badge-outline" title="Milestone">
-        <span class="sr-only">Milestone:</span>
-        {@milestone}
-      </span>
+    <p :if={@labels != []} class={@class}>
       <span
         :for={label <- @labels}
         class="badge badge-sm"
@@ -226,12 +221,13 @@ defmodule PlanningPokerWeb.PlanningComponents do
   # "High - Next Sprint", "Medium - Next Version" or "Low - Nice to Have".
   # Matching on the leading word keeps this working if the wording after the
   # dash changes. The four levels escalate from muted to red; anything
-  # unrecognised stays neutral rather than guessing at a severity.
-  defp priority_badge_class("Urgent" <> _), do: "badge-error"
-  defp priority_badge_class("High" <> _), do: "badge-warning"
-  defp priority_badge_class("Medium" <> _), do: "badge-info"
-  defp priority_badge_class("Low" <> _), do: "badge-ghost"
-  defp priority_badge_class(_), do: "badge-neutral"
+  # unrecognised keeps the colour of the rest of the line rather than guessing
+  # at a severity.
+  defp priority_text_class("Urgent" <> _), do: "text-error"
+  defp priority_text_class("High" <> _), do: "text-warning"
+  defp priority_text_class("Medium" <> _), do: "text-info"
+  defp priority_text_class("Low" <> _), do: "text-base-content/50"
+  defp priority_text_class(_), do: nil
 
   @doc """
   Describes how many comments an issue has, or `nil` when it has none.
