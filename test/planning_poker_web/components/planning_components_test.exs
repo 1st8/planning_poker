@@ -218,13 +218,10 @@ defmodule PlanningPokerWeb.PlanningComponentsTest do
       assert text == "Created on 15 Jan 2024 by Alice Anderson · 2 comments"
     end
 
-    test "links the count to the given anchor and opens the block" do
+    test "links the count to the given anchor" do
       html = byline(%{"comments" => [%{}, %{}]}, comments_anchor: "issue-comments")
 
       assert html =~ ~s(href="#issue-comments")
-      # the click opens the collapsed block, so the anchor lands on something visible
-      assert html =~ "set_attr"
-      assert html =~ "open"
       assert html =~ "2 comments"
     end
 

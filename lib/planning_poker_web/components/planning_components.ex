@@ -6,8 +6,6 @@ defmodule PlanningPokerWeb.PlanningComponents do
 
   import PlanningPokerWeb.CoreComponents, only: [icon: 1]
 
-  alias Phoenix.LiveView.JS
-
   @doc """
   Renders a profile image using Gravatar.
 
@@ -165,7 +163,6 @@ defmodule PlanningPokerWeb.PlanningComponents do
         <a
           :if={kind == :comments && @comments_anchor}
           href={"##{@comments_anchor}"}
-          phx-click={JS.set_attribute({"open", "true"}, to: "##{@comments_anchor}")}
           class="underline decoration-dotted underline-offset-2 hover:decoration-solid"
         >
           {value}
