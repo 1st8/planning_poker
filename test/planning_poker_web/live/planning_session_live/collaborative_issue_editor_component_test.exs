@@ -97,6 +97,21 @@ defmodule PlanningPokerWeb.PlanningSessionLive.CollaborativeIssueEditorComponent
       refute html =~ ~s(width=")
     end
 
+    test "accepts quoted values, as GitLab writes them for resized images" do
+      html = render_markdown(~s|![Shot](img/shot.png){width="816" height="600"}|)
+
+      assert html =~ ~s(<img src="img/shot.png" alt="Shot" width="816" height="600">)
+      refute html =~ "{width"
+    end
+
+    test "accepts single quotes around values" do
+      html = render_markdown("![Shot](img/shot.png){width='816' height='600'}")
+
+      assert html =~ ~s(width="816")
+      assert html =~ ~s(height="600")
+      refute html =~ "{width"
+    end
+
     test "leaves the block as text when no attribute is valid" do
       html = render_markdown("![Bad](img/bad.png){width=abc}")
 
