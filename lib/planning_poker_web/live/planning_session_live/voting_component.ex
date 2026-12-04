@@ -7,7 +7,7 @@ defmodule PlanningPokerWeb.PlanningSessionLive.VotingComponent do
 
   def render(assigns) do
     ~H"""
-    <main>
+    <main class="flex flex-col gap-8">
       <.layout_box title="Voting">
         <header>
           <h1 class="text-4xl font-semibold">
@@ -31,8 +31,6 @@ defmodule PlanningPokerWeb.PlanningSessionLive.VotingComponent do
           current_user_id={@current_user_id}
           session_id={@session_id}
         />
-
-        <.issue_comments issue={@issue} />
 
         <:controls>
           <%= if @mode == :magic_estimation do %>
@@ -62,6 +60,8 @@ defmodule PlanningPokerWeb.PlanningSessionLive.VotingComponent do
           <% end %>
         </:controls>
       </.layout_box>
+
+      <.issue_comments issue={@issue} />
     </main>
     """
   end

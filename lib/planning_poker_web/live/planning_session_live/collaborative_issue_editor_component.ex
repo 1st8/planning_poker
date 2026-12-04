@@ -334,9 +334,11 @@ defmodule PlanningPokerWeb.PlanningSessionLive.CollaborativeIssueEditorComponent
   # by MDEx thanks to `unsafe_: true`) before handing the markdown to MDEx.
   #
   # Only `width` and `height` are recognized, with values of 1-4 digits and an
-  # optional `px`/`%` suffix. Invalid entries are dropped; if a block contains
-  # no valid attribute at all it is left untouched so it renders as plain text,
-  # matching GitLab's behavior.
+  # optional `px`/`%` suffix. GitLab writes the values quoted when an image is
+  # resized in its editor (`{width="816" height="600"}`), so a value may be
+  # wrapped in double or single quotes. Invalid entries are dropped; if
+  # a block contains no valid attribute at all it is left untouched so it
+  # renders as plain text, matching GitLab's behavior.
   defp apply_image_attributes(content) do
     Regex.replace(
       ~r/!\[([^\]]*)\]\(([^)]+)\)\{([^}\n]*)\}/,
@@ -350,7 +352,7 @@ defmodule PlanningPokerWeb.PlanningSessionLive.CollaborativeIssueEditorComponent
     )
   end
 
-  @image_attribute_regex ~r/^(width|height)=(\d{1,4}(?:px|%)?)$/
+  @image_attribute_regex ~r/^(width|height)=["']?(\d{1,4}(?:px|%)?)["']?$/
 
   defp parse_image_attributes(attrs) do
     attrs
