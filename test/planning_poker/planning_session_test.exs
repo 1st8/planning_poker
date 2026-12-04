@@ -686,19 +686,72 @@ defmodule PlanningPoker.PlanningSessionTest do
       :ok =
         :gen_statem.call(
           pid,
-          {:update_magic_hints, "p2", %{"issue-a" => %{"raw_head" => "5"}}}
-        )
-
-      :ok =
-        :gen_statem.call(
-          pid,
-          {:update_magic_hints, "p3", %{"issue-a" => %{"raw_head" => "foo"}}}
+          {:update_magic_hints, "p2", %{"issue-a" => %{"raw_head" => "foo"}}}
         )
 
       state = :gen_statem.call(pid, :get_state)
       entry = Map.fetch!(state.magic.consensus, "issue-a")
 
-      assert %{status: :pending, agreeing: 2, total: 3} = entry
+      assert %{status: :pending, agreeing: 1, total: 3} = entry
+    end
+
+    test "a majority of hints is enough: 2 of 3 yields :ready, averaged over those two",
+         %{pid: pid} do
+      :ok =
+        :gen_statem.call(
+          pid,
+          {:update_magic_hints, "p1", %{"issue-a" => %{"raw_head" => "3"}}}
+        )
+
+      :ok =
+        :gen_statem.call(
+          pid,
+          {:update_magic_hints, "p2", %{"issue-a" => %{"raw_head" => "5"}}}
+        )
+
+      # p3 abstains.
+      :ok =
+        :gen_statem.call(
+          pid,
+          {:update_magic_hints, "p3", %{"issue-a" => %{"raw_head" => "?"}}}
+        )
+
+      state = :gen_statem.call(pid, :get_state)
+
+      assert %{status: :ready, value: 4.0, agreeing: 2, total: 3} =
+               Map.fetch!(state.magic.consensus, "issue-a")
+
+      assert state.magic.progress.ready == 1
+    end
+
+    test "exactly half is not a majority: 2 of 4 stays :pending", %{pid: pid} do
+      :sys.replace_state(pid, fn {state, data} ->
+        {state, Map.put(data, :turn_order, ["p1", "p2", "p3", "p4"])}
+      end)
+
+      for participant <- ["p1", "p2"] do
+        :ok =
+          :gen_statem.call(
+            pid,
+            {:update_magic_hints, participant, %{"issue-a" => %{"raw_head" => "5"}}}
+          )
+      end
+
+      state = :gen_statem.call(pid, :get_state)
+
+      assert %{status: :pending, agreeing: 2, total: 4} =
+               Map.fetch!(state.magic.consensus, "issue-a")
+
+      :ok =
+        :gen_statem.call(
+          pid,
+          {:update_magic_hints, "p3", %{"issue-a" => %{"raw_head" => "5"}}}
+        )
+
+      state = :gen_statem.call(pid, :get_state)
+
+      assert %{status: :ready, agreeing: 3, total: 4} =
+               Map.fetch!(state.magic.consensus, "issue-a")
     end
 
     test "re-sending the same hints map is idempotent", %{pid: pid} do
@@ -744,31 +797,33 @@ defmodule PlanningPoker.PlanningSessionTest do
 
     test "participant leaving via sync_turn_order flips issue from pending to ready",
          %{pid: pid} do
-      # p1 and p2 vote 5, p3 never responds.
+      # p1 votes 5, p2 and p3 never respond.
       :ok =
         :gen_statem.call(
           pid,
           {:update_magic_hints, "p1", %{"issue-a" => %{"raw_head" => "5"}}}
         )
 
-      :ok =
-        :gen_statem.call(
-          pid,
-          {:update_magic_hints, "p2", %{"issue-a" => %{"raw_head" => "5"}}}
-        )
+      state = :gen_statem.call(pid, :get_state)
+
+      assert %{status: :pending, agreeing: 1, total: 3} =
+               Map.fetch!(state.magic.consensus, "issue-a")
+
+      # p3 leaves — turn_order shrinks to [p1, p2]: 1 of 2 is still no majority.
+      :ok = :gen_statem.call(pid, {:sync_turn_order, ["p1", "p2"]})
 
       state = :gen_statem.call(pid, :get_state)
 
-      assert %{status: :pending, agreeing: 2, total: 3} =
+      assert %{status: :pending, agreeing: 1, total: 2} =
                Map.fetch!(state.magic.consensus, "issue-a")
 
-      # p3 leaves — turn_order shrinks to [p1, p2].
-      :ok = :gen_statem.call(pid, {:sync_turn_order, ["p1", "p2"]})
+      # p2 leaves too — 1 of 1.
+      :ok = :gen_statem.call(pid, {:sync_turn_order, ["p1"]})
 
       state = :gen_statem.call(pid, :get_state)
       entry = Map.fetch!(state.magic.consensus, "issue-a")
 
-      assert %{status: :ready, value: 5.0, target_marker: 5, agreeing: 2, total: 2} = entry
+      assert %{status: :ready, value: 5.0, target_marker: 5, agreeing: 1, total: 1} = entry
     end
 
     test "update_magic_hints outside :magic_estimation returns invalid transition" do

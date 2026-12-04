@@ -13,7 +13,7 @@ import { loginAsMockUser, syncLV, resetSession } from '../utils.js';
  * to the issues currently in the magic estimation session. The server
  * aggregates them, computes per-issue consensus, and the UI renders
  * 🪄 wand badges or X/Y ghost badges accordingly. Apply-all places the
- * unanimous issues right after their target marker.
+ * issues with a majority of hints right after their target marker.
  */
 
 const ISSUES = {
@@ -214,15 +214,15 @@ test.describe('Magic Auto-Sort', () => {
     }
   });
 
-  test('mixed agreement — only the unanimous issue is auto-placed', async ({ browser }) => {
+  test('mixed agreement — only issues with a majority are auto-placed', async ({ browser }) => {
     const { pageA, pageB, pageC, cleanup } = await loginThree(browser);
 
     try {
-      // Consensus in this codebase = "every participant submitted a parseable
-      // hint" (mean → nearest marker). It does NOT require all values to
-      // match. So to land in the :pending / X/Y-ghost branch we need at
-      // least one participant to abstain (empty textarea = no localStorage
-      // entry = treated as missing).
+      // Consensus in this codebase = "more than half of the participants
+      // submitted a parseable hint" (mean → nearest marker). It does NOT
+      // require all values to match. So to land in the :pending /
+      // X/Y-ghost branch we need a majority to abstain (empty textarea = no
+      // localStorage entry = treated as missing).
 
       // Issue 1: all three submit "3" → ready, target marker/3.
       await voteOnIssue(
@@ -234,7 +234,8 @@ test.describe('Magic Auto-Sort', () => {
         ISSUES.one,
       );
 
-      // Issue 2: carol abstains, alice/bob submit "5" → 2/3 ghost.
+      // Issue 2: carol abstains, alice/bob submit "5" → 2 of 3 is a
+      // majority → ready, target marker/5.
       await voteOnIssue(
         [
           { page: pageA, value: '5' },
@@ -244,11 +245,11 @@ test.describe('Magic Auto-Sort', () => {
         ISSUES.two,
       );
 
-      // Issue 3: alice abstains, bob/carol submit "13" → 2/3 ghost.
+      // Issue 3: alice/bob abstain, carol submits "13" → 1/3 ghost.
       await voteOnIssue(
         [
           { page: pageA, value: null },
-          { page: pageB, value: '13' },
+          { page: pageB, value: null },
           { page: pageC, value: '13' },
         ],
         ISSUES.three,
@@ -273,102 +274,87 @@ test.describe('Magic Auto-Sort', () => {
 
       for (const page of [pageA, pageB, pageC]) {
         await expect(wandFor(page, ISSUES.one)).toHaveText(/🪄\s*3/, { timeout: 5000 });
-        await expect(ghostFor(page, ISSUES.two)).toHaveText(/2\/3/);
-        await expect(ghostFor(page, ISSUES.three)).toHaveText(/2\/3/);
+        await expect(wandFor(page, ISSUES.two)).toHaveText(/🪄\s*5/);
+        await expect(ghostFor(page, ISSUES.three)).toHaveText(/1\/3/);
       }
 
       const applyAll = pageA.locator('button[phx-click="apply_all_magic"]');
-      await expect(applyAll).toContainText('Apply magic (1)');
+      await expect(applyAll).toContainText('Apply magic (2)');
 
       await applyAll.click({ force: true });
       for (const page of [pageA, pageB, pageC]) {
         await syncLV(page, 800);
       }
 
-      // Only issue 1 was placed.
+      // Issues 1 and 2 were placed, issue 3 stays put.
       for (const page of [pageA, pageB, pageC]) {
         await assertNextAfterMarker(page, 'marker/3', ISSUES.one);
+        await assertNextAfterMarker(page, 'marker/5', ISSUES.two);
 
         const ids = await page
           .locator('#unestimated-issues .issue-list > *')
           .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-id')));
-        expect(ids).toContain(ISSUES.two);
         expect(ids).toContain(ISSUES.three);
         expect(ids).not.toContain(ISSUES.one);
+        expect(ids).not.toContain(ISSUES.two);
       }
 
       const pill = pageA.locator('[aria-label="Magic estimation progress"]');
-      await expect(pill).toContainText(/1\/\d+\s*magically estimated/);
+      await expect(pill).toContainText(/2\/\d+\s*magically estimated/);
     } finally {
       await cleanup();
     }
   });
 
   test('late joiner triggers request_magic_hints on mount', async ({ browser }) => {
-    // Two users vote with consensus and activate magic. A third user joins
-    // after magic is already on. The mount-time request_magic_hints in
-    // show.ex sees state == :magic_estimation && magic.enabled and pushes
-    // the request to the late joiner's hook. They have nothing in
-    // localStorage, so they push an empty hints map. Once :sync_turn_order
-    // adds them to turn_order, consensus drops from ready to 2/3 ghost.
+    // One user votes and activates magic. A second user joins after magic
+    // is already on. The mount-time request_magic_hints in show.ex sees
+    // state == :magic_estimation && magic.enabled and pushes the request to
+    // the late joiner's hook. They have nothing in localStorage, so they
+    // push an empty hints map. Once :sync_turn_order adds them to
+    // turn_order, 1 of 2 is no longer a majority: ready drops to 1/2 ghost.
     const a = await loginNamed(browser, 'alice');
-    const b = await loginNamed(browser, 'bob');
 
-    for (const { page } of [a, b]) {
-      await expect(page.getByRole('heading', { name: 'Issues' })).toBeVisible({
-        timeout: 10000,
-      });
-    }
+    await expect(a.page.getByRole('heading', { name: 'Issues' })).toBeVisible({
+      timeout: 10000,
+    });
 
-    let carol;
+    let b;
     try {
-      await voteOnIssue(
-        [
-          { page: a.page, value: '5' },
-          { page: b.page, value: '5' },
-        ],
-        ISSUES.one,
-      );
+      await voteOnIssue([{ page: a.page, value: '5' }], ISSUES.one);
 
       await startMagicEstimation(a.page);
-      for (const { page } of [a, b]) {
-        await expect(page.getByRole('heading', { name: 'Magic Estimation' })).toBeVisible({
-          timeout: 10000,
-        });
-      }
+      await expect(a.page.getByRole('heading', { name: 'Magic Estimation' })).toBeVisible({
+        timeout: 10000,
+      });
 
       await toggleMagicOn(a.page);
-      for (const { page } of [a, b]) {
-        await syncLV(page, 800);
-      }
+      await syncLV(a.page, 800);
 
       const wandFor = (page, id) =>
         page.locator(`button[phx-click="apply_single_magic"][phx-value-issue-id="${id}"]`);
-      for (const { page } of [a, b]) {
-        await expect(wandFor(page, ISSUES.one)).toHaveText(/🪄\s*5/, { timeout: 5000 });
-      }
+      await expect(wandFor(a.page, ISSUES.one)).toHaveText(/🪄\s*5/, { timeout: 5000 });
 
-      // Carol joins now — magic is already on. The connected mount path
-      // emits request_magic_hints to her, she pushes empty hints, and
-      // consensus loses unanimity once she's added to turn_order.
-      carol = await loginNamed(browser, 'carol');
-      await expect(carol.page.getByRole('heading', { name: 'Magic Estimation' })).toBeVisible({
+      // Bob joins now — magic is already on. The connected mount path
+      // emits request_magic_hints to him, he pushes empty hints, and
+      // consensus loses its majority once he's added to turn_order.
+      b = await loginNamed(browser, 'bob');
+      await expect(b.page.getByRole('heading', { name: 'Magic Estimation' })).toBeVisible({
         timeout: 10000,
       });
-      for (const { page } of [a, b, carol]) {
+      for (const { page } of [a, b]) {
         await syncLV(page, 800);
       }
 
       const ghostFor = (page, id) =>
         page.locator(`.issue-card[data-id="${id}"] .badge.badge-ghost`);
-      for (const { page } of [a, b, carol]) {
-        await expect(ghostFor(page, ISSUES.one)).toHaveText(/2\/3/, { timeout: 5000 });
+      for (const { page } of [a, b]) {
+        await expect(ghostFor(page, ISSUES.one)).toHaveText(/1\/2/, { timeout: 5000 });
         await expect(wandFor(page, ISSUES.one)).not.toBeVisible();
       }
     } finally {
       await a.ctx.close();
-      await b.ctx.close();
-      if (carol) await carol.ctx.close();
+      if (b) await b.ctx.close();
     }
   });
 
@@ -450,13 +436,13 @@ test.describe('Magic Auto-Sort', () => {
         );
       });
 
-      // Alice writes "?" → abstain. Bob already has localStorage for issue 1.
-      // Carol types "5" normally.
+      // Alice and Carol write "?" → abstain. Bob already has localStorage
+      // for issue 1.
       await voteOnIssue(
         [
           { page: pageA, value: '?' },
           { page: pageB, value: null }, // skip — bob's localStorage already has '5' for issue 1
-          { page: pageC, value: '5' },
+          { page: pageC, value: '?' },
         ],
         ISSUES.one,
       );
@@ -473,8 +459,8 @@ test.describe('Magic Auto-Sort', () => {
         await syncLV(page, 800);
       }
 
-      // Alice abstained ("?" parses as :abstain), so consensus on issue 1
-      // is :pending → 2/3 ghost. Stale localStorage keys for issues that
+      // Alice and Carol abstained ("?" parses as :abstain), so only Bob's
+      // hint counts and consensus on issue 1 is :pending → 1/3 ghost. Stale localStorage keys for issues that
       // don't exist in the session are not represented anywhere.
       const ghostFor = (page, id) =>
         page.locator(`.issue-card[data-id="${id}"] .badge.badge-ghost`);
@@ -482,7 +468,7 @@ test.describe('Magic Auto-Sort', () => {
         page.locator(`button[phx-click="apply_single_magic"][phx-value-issue-id="${id}"]`);
 
       for (const page of [pageA, pageB, pageC]) {
-        await expect(ghostFor(page, ISSUES.one)).toHaveText(/2\/3/, { timeout: 5000 });
+        await expect(ghostFor(page, ISSUES.one)).toHaveText(/1\/3/, { timeout: 5000 });
         await expect(wandFor(page, ISSUES.one)).not.toBeVisible();
       }
 
