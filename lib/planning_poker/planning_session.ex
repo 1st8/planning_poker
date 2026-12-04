@@ -1276,9 +1276,14 @@ defmodule PlanningPoker.PlanningSession do
   #
   # Each entry is either:
   #   * `%{status: :ready, value: float, target_marker: number, agreeing, total}`
-  #     when every participant submitted a parseable `{:ok, value}` hint
+  #     when more than half of the participants submitted a parseable
+  #     `{:ok, value}` hint; the mean is taken over those hints only
   #   * `%{status: :pending, agreeing: count_of_ok, total: n_participants}`
-  #     when anyone is missing, abstained, or unparseable
+  #     otherwise. Missing, abstained (`?`) and unparseable hints all count
+  #     as "no value".
+  #
+  # A strict majority rather than unanimity, so one person who does not get
+  # round to a hint does not hold the whole board up.
   defp compute_magic_consensus(data) do
     turn_order = Map.get(data, :turn_order, [])
     total = length(turn_order)
@@ -1289,7 +1294,7 @@ defmodule PlanningPoker.PlanningSession do
     |> non_marker_unestimated_issues()
     |> Enum.reduce(%{}, fn issue, acc ->
       issue_id = issue["id"]
-      {ok_values, all_ok?} = collect_hint_values(turn_order, hints, issue_id)
+      ok_values = collect_hint_values(turn_order, hints, issue_id)
       agreeing = length(ok_values)
 
       entry =
@@ -1297,7 +1302,7 @@ defmodule PlanningPoker.PlanningSession do
           total == 0 ->
             %{status: :pending, agreeing: 0, total: 0}
 
-          all_ok? and agreeing == total ->
+          majority?(agreeing, total) ->
             mean = Enum.sum(ok_values) / agreeing
             target = NoteParser.nearest_marker(mean, markers: markers)
 
@@ -1317,16 +1322,19 @@ defmodule PlanningPoker.PlanningSession do
     end)
   end
 
-  # Returns `{list_of_ok_values, all_ok?}`. `all_ok?` flips to false as soon as
-  # any participant is missing, abstained, or unparseable for this issue.
+  # Returns the parseable hint values the participants in `turn_order` gave
+  # for this issue. Missing, abstained and unparseable hints are left out.
   defp collect_hint_values(turn_order, hints, issue_id) do
-    Enum.reduce(turn_order, {[], true}, fn participant_id, {vals, all_ok?} ->
+    Enum.flat_map(turn_order, fn participant_id ->
       case hints |> Map.get(participant_id, %{}) |> Map.get(issue_id) do
-        %{value: v} when is_number(v) -> {[v | vals], all_ok?}
-        _ -> {vals, false}
+        %{value: v} when is_number(v) -> [v]
+        _ -> []
       end
     end)
   end
+
+  # Strictly more than half: 2 of 3, 3 of 4, 4 of 6, but not 2 of 4.
+  defp majority?(agreeing, total), do: agreeing * 2 > total
 
   defp non_marker_unestimated_issues(data) do
     data

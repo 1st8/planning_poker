@@ -227,8 +227,8 @@ defmodule PlanningPokerWeb.PlanningSessionLive.MagicAutoSortTest do
     end
   end
 
-  describe "strict abstain policy blocks consensus until the abstainer leaves" do
-    test "pending 2/3 chip flips to ready after sync_turn_order shrinks the group",
+  describe "abstainers block consensus while they hold the majority" do
+    test "pending 1/3 chip flips to ready after sync_turn_order shrinks the group",
          %{
            pid: pid,
            session_id: id,
@@ -242,22 +242,22 @@ defmodule PlanningPokerWeb.PlanningSessionLive.MagicAutoSortTest do
       Process.sleep(50)
       pin_turn_order(pid, turn_order)
 
-      # Alice & Bob agree on 5, Carol abstains with "?".
+      # Alice says 5, Bob and Carol abstain with "?".
       seed_hint(pid, alice.id, "issue-a", "5")
-      seed_hint(pid, bob.id, "issue-a", "5")
+      seed_hint(pid, bob.id, "issue-a", "?")
       seed_hint(pid, carol.id, "issue-a", "?")
 
       pin_turn_order(pid, turn_order)
       Process.sleep(50)
 
       html = render(view)
-      # Pending chip shows 2 of 3 agreeing.
-      assert html =~ "2/3"
+      # Pending chip shows 1 of 3 agreeing.
+      assert html =~ "1/3"
       # No wand badge yet.
       refute html =~ "🪄 5"
 
-      # Carol leaves — shrink turn_order to [alice, bob].
-      :ok = Planning.sync_turn_order(id, [alice.id, bob.id])
+      # Carol and Bob leave — shrink turn_order to [alice].
+      :ok = Planning.sync_turn_order(id, [alice.id])
       Process.sleep(50)
 
       html_after = render(view)
@@ -266,7 +266,7 @@ defmodule PlanningPokerWeb.PlanningSessionLive.MagicAutoSortTest do
 
       state = :gen_statem.call(pid, :get_state)
 
-      assert %{status: :ready, target_marker: 5, agreeing: 2, total: 2} =
+      assert %{status: :ready, target_marker: 5, agreeing: 1, total: 1} =
                Map.fetch!(state.magic.consensus, "issue-a")
     end
   end
