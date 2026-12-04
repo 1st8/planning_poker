@@ -98,6 +98,22 @@ defmodule PlanningPokerWeb.PlanningComponentsTest do
       refute html =~ "badge"
     end
 
+    test "starts with the issue reference" do
+      html =
+        render_component(&PlanningComponents.issue_byline/1,
+          issue: %{
+            "referencePath" => "acme/app#42",
+            "author" => %{"name" => "Alice Anderson"}
+          }
+        )
+
+      text =
+        html |> String.replace(~r/<[^>]*>/, "") |> String.replace(~r/\s+/, " ") |> String.trim()
+
+      assert text == "acme/app#42 · Created by Alice Anderson"
+      assert html =~ ~s(title="Reference")
+    end
+
     test "starts with the priority when author and timestamp are missing" do
       html =
         render_component(&PlanningComponents.issue_byline/1, issue: %{"priority" => "High"})

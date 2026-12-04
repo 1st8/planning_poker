@@ -120,7 +120,7 @@ defmodule PlanningPokerWeb.PlanningComponents do
 
   @doc """
   Renders the meta line for an issue, e.g.
-  "Created on 15 Jan 2024 by Alice Anderson · High · v1.2 · 2 comments".
+  "acme/app#42 · Created on 15 Jan 2024 by Alice Anderson · High · v1.2 · 2 comments".
 
   Each part is left out when the issue does not carry it, and the line renders
   nothing at all when the issue carries none of them. Priority and milestone
@@ -139,6 +139,7 @@ defmodule PlanningPokerWeb.PlanningComponents do
   def issue_byline(assigns) do
     parts =
       [
+        reference: assigns.issue["referencePath"],
         created: byline_text(assigns.issue),
         priority: assigns.issue["priority"],
         milestone: get_in(assigns.issue, ["milestone", "title"]),
@@ -153,6 +154,7 @@ defmodule PlanningPokerWeb.PlanningComponents do
     <p :if={@parts != []} class={@class}>
       <%= for {{kind, value}, index} <- @parts do %>
         <span :if={index > 0} aria-hidden="true">·</span>
+        <span :if={kind == :reference} title="Reference">{value}</span>
         <span :if={kind == :created}>{value}</span>
         <.issue_priority :if={kind == :priority} priority={value} />
         <span :if={kind == :milestone} class="inline-flex items-center gap-1" title="Milestone">
